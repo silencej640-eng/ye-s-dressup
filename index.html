@@ -203,7 +203,8 @@ function addLayer(key, src, z){
   return img;
 }
 
-addLayer('body', ASSETS.body.src, 1);
+const bodyLayer = addLayer('body', ASSETS.body.src, 1);
+bodyLayer.style.opacity = '1';   // body 永远显示
 
 /* 背景：默认白，选了背景图就垫在最底下 */
 const bgEl = document.createElement('img');
