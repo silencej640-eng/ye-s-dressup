@@ -307,14 +307,32 @@ function loadImg(src){
   });
 }
 
-function compose(){
+/* 关键：浏览器 onload 只代表"下载完"，不代表已解码成位图。
+   首次 drawImage 可能画出空白。decode() 返回的 Promise 才是解码完成。 */
+function ensureDecoded(img){
+  if (img.decode) {
+    return img.decode().then(() => img).catch(() => img);
+  }
+  return Promise.resolve(img);
+}
+
+/* 页面加载时就把所有图层预解码，第一次点保存就不会是空白 */
+function preloadAll(){
+  const srcs = [ASSETS.body.src];
+  ASSETS.categories.forEach(cat => cat.items.forEach(it => srcs.push(it.src)));
+  srcs.forEach(src => { loadImg(src).then(ensureDecoded).catch(() => {}); });
+}
+
+function composeOnce(){
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, H);
 
-  const draw = src => loadImg(src).then(img => { ctx.drawImage(img, 0, 0, W, H); });
+  const draw = src => loadImg(src).then(ensureDecoded).then(img => {
+    ctx.drawImage(img, 0, 0, W, H);
+  });
 
   const jobs = [draw(ASSETS.body.src)];
   LAYER_ORDER.forEach(id => {
@@ -329,10 +347,29 @@ function compose(){
       if (item) jobs.push(draw(item.src));
     }
   });
-  return jobs.reduce((p, f) => p.then(f), Promise.resolve())
-    .then(() => new Promise((res, rej) => {
-      c.toBlob(b => b ? res(b) : rej(new Error('生成图片失败')), 'image/png');
-    }));
+  return jobs.reduce((p, f) => p.then(f), Promise.resolve()).then(() => c);
+}
+
+/* 画布是否真的有内容（采样若干点看有没有非白像素） */
+function canvasHasContent(c){
+  const ctx = c.getContext('2d');
+  const pts = [[0.5,0.55],[0.45,0.5],[0.55,0.5],[0.5,0.6],[0.4,0.45],[0.6,0.45],[0.5,0.4],[0.35,0.7],[0.65,0.7]];
+  for (const [fx, fy] of pts) {
+    const d = ctx.getImageData(Math.floor(c.width*fx), Math.floor(c.height*fy), 1, 1).data;
+    if (d[0] < 250 || d[1] < 250 || d[2] < 250) return true;
+  }
+  return false;
+}
+
+function compose(){
+  const make = () => composeOnce().then(c => {
+    if (canvasHasContent(c)) return c;
+    // 画布空白 → 等一帧再画一次（解码竞态）
+    return new Promise(r => setTimeout(r, 80)).then(() => composeOnce());
+  });
+  return make().then(c => new Promise((res, rej) => {
+    c.toBlob(b => b ? res(b) : rej(new Error('生成图片失败')), 'image/png');
+  }));
 }
 
 /* ---------- 保存（在线浏览版） ---------- */
@@ -402,6 +439,7 @@ function toast(msg){
 
 /* ---------- 启动 ---------- */
 render();
+preloadAll();   // 预热解码，第一次保存不会是白屏
 </script>
 </body>
 </html>
