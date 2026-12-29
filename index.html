@@ -100,7 +100,7 @@
     max-height:96vh;
   }
   .modal-box img{
-    width:100%; max-height:62vh; object-fit:contain; border-radius:10px; display:block;
+    width:100%; height:auto; max-height:62vh; object-fit:contain; border-radius:10px; display:block;
     -webkit-touch-callout:default; user-select:auto; -webkit-user-select:auto;
   }
   .modal-tip{font-size:13px; color:var(--sub); text-align:center; line-height:1.6}
@@ -296,6 +296,17 @@ document.getElementById('resetBtn').onclick = () => {
 };
 
 /* ---------- 合成 ---------- */
+const loadedCache = {};
+function loadImg(src){
+  if (loadedCache[src]) return Promise.resolve(loadedCache[src]);
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => { loadedCache[src] = img; res(img); };
+    img.onerror = () => rej(new Error('图片加载失败'));
+    img.src = src;
+  });
+}
+
 function compose(){
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -303,12 +314,7 @@ function compose(){
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, H);
 
-  const draw = key => new Promise(res => {
-    const img = new Image();
-    img.onload = () => { ctx.drawImage(img, 0, 0, W, H); res(); };
-    img.onerror = res;
-    img.src = key;
-  });
+  const draw = src => loadImg(src).then(img => { ctx.drawImage(img, 0, 0, W, H); });
 
   const jobs = [draw(ASSETS.body.src)];
   LAYER_ORDER.forEach(id => {
@@ -323,7 +329,10 @@ function compose(){
       if (item) jobs.push(draw(item.src));
     }
   });
-  return jobs.reduce((p, f) => p.then(f), Promise.resolve()).then(() => c);
+  return jobs.reduce((p, f) => p.then(f), Promise.resolve())
+    .then(() => new Promise((res, rej) => {
+      c.toBlob(b => b ? res(b) : rej(new Error('生成图片失败')), 'image/png');
+    }));
 }
 
 /* ---------- 保存（在线浏览版） ---------- */
@@ -335,14 +344,26 @@ let lastUrl = null;
 
 document.getElementById('saveBtn').onclick = async () => {
   try {
-    const canvas = await compose();
-    const url = canvas.toDataURL('image/png');
+    const blob = await compose();
+    const url = URL.createObjectURL(blob);
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = url;
 
+    modalImg.width = W;
+    modalImg.height = H;
     modalImg.src = url;
+
     if (isMobile) {
       modalTip.innerHTML = '<b>长按图片</b> → 存储到“照片”（或直接截图）';
+      // 手机端直接静默下载一份，作为长按之外的第二条路
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = '换装.png';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => a.remove(), 1200);
+      } catch (e) {}
     } else {
       modalTip.innerHTML = '<b>右键图片</b> → 图片另存为（或直接截图）';
     }
