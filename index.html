@@ -301,6 +301,7 @@ function toggle(cat, itemId){
 
 function render(){
   for (const key in layerEls) layerEls[key].classList.remove('on');
+  layerEls['body'].classList.add('on');   // body 永远在最底层可见
 
   ASSETS.categories.forEach(cat => {
     if (cat.id === 'bg') return;   // 背景不在舞台上叠，由背景层单独处理
